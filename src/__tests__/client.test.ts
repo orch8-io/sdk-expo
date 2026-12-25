@@ -125,12 +125,13 @@ describe("Orch8Client", () => {
 
     it("POST sends JSON body", async () => {
       globalThis.fetch = mockFetchJson(200, { id: "i1" });
-      await client.createInstance({
+      const created = await client.createInstance({
         sequence_id: "sequence-1",
         tenant_id: "tenant-1",
         namespace: "default",
       });
       const call = (globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls[0];
+      expect(created).toEqual({ id: "i1" });
       expect(call[0]).toBe(`${BASE}/instances`);
       expect(call[1].method).toBe("POST");
       expect(JSON.parse(call[1].body)).toEqual({
@@ -434,9 +435,16 @@ describe("Orch8Client", () => {
       expect(call[1].method).toBe("PATCH");
     });
 
+    it("rejects unsafe reschedule filters before sending a mutation", async () => {
+      for (const filter of [{ state: "scheduled" }, { states: ["scheduled", "failed"] }]) {
+        await expect(client.bulkReschedule({ filter, offset_secs: 60 } as never)).rejects.toThrow(TypeError);
+      }
+    });
+
     it("bulkReschedule PATCHes correct path", async () => {
-      globalThis.fetch = mockFetchJson(200, { updated: 3 });
-      await client.bulkReschedule({ delay_ms: 5000 });
+      globalThis.fetch = mockFetchJson(200, { count: 3 });
+      const result = await client.bulkReschedule({ filter: { states: ["scheduled"] }, offset_secs: 5 });
+      expect(result.updated).toBe(3);
       const call = (globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls[0];
       expect(call[0]).toBe(`${BASE}/instances/bulk/reschedule`);
     });
@@ -475,9 +483,19 @@ describe("Orch8Client", () => {
   });
 
   describe("workers API", () => {
+    it("reads task arrays and pages and retains continuation metadata", async () => {
+      const items = [{ id: "task-1" }];
+      globalThis.fetch = mockFetchJson(200, items);
+      expect(await client.listWorkerTasks()).toEqual(items);
+      globalThis.fetch = mockFetchJson(200, { items, has_more: true });
+      expect(await client.listWorkerTasks({ limit: "1" })).toEqual(items);
+      expect(await client.requestPage("/workers/tasks")).toMatchObject({ items, has_more: true });
+    });
+
     it("pollTasks POSTs correctly", async () => {
-      globalThis.fetch = mockFetchJson(200, []);
-      await client.pollTasks({ worker_id: "w1", queues: ["default"] });
+      const tasks = [{ id: "t1", claim_epoch: 4 }];
+      globalThis.fetch = mockFetchJson(200, { tasks, lease_secs: 60 });
+      expect(await client.pollTasks({ worker_id: "w1", handler_name: "mail" })).toEqual(tasks);
       const call = (globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls[0];
       expect(call[0]).toBe(`${BASE}/workers/tasks/poll`);
       expect(call[1].method).toBe("POST");
@@ -485,21 +503,21 @@ describe("Orch8Client", () => {
 
     it("completeTask POSTs to correct path", async () => {
       globalThis.fetch = mockFetchJson(200, undefined);
-      await client.completeTask("t1", { output: "done" });
+      await client.completeTask("t1", { worker_id: "w1", claim_epoch: 4, output: "done" });
       const call = (globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls[0];
       expect(call[0]).toBe(`${BASE}/workers/tasks/t1/complete`);
     });
 
     it("failTask POSTs to correct path", async () => {
       globalThis.fetch = mockFetchJson(200, undefined);
-      await client.failTask("t1", { error: "boom" });
+      await client.failTask("t1", { worker_id: "w1", claim_epoch: 4, message: "boom" });
       const call = (globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls[0];
       expect(call[0]).toBe(`${BASE}/workers/tasks/t1/fail`);
     });
 
     it("heartbeatTask POSTs to correct path", async () => {
       globalThis.fetch = mockFetchJson(200, { checkpoint_seq: 2 });
-      const result = await client.heartbeatTask("t1", {});
+      const result = await client.heartbeatTask("t1", { worker_id: "w1", claim_epoch: 4 });
       const call = (globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls[0];
       expect(call[0]).toBe(`${BASE}/workers/tasks/t1/heartbeat`);
       expect(result).toEqual({ checkpoint_seq: 2 });
@@ -507,14 +525,15 @@ describe("Orch8Client", () => {
 
     it("heartbeatTask requires a sequence with checkpoint data", async () => {
       await expect(
-        client.heartbeatTask("t1", { checkpoint: { cursor: 1 } }),
+        client.heartbeatTask("t1", { worker_id: "w1", claim_epoch: 4, checkpoint: { cursor: 1 } }),
       ).rejects.toThrow("checkpoint_seq is required");
     });
 
     it("getWorkerTaskStats GETs correct path", async () => {
-      globalThis.fetch = mockFetchJson(200, { pending: 5 });
+      const stats = { by_state: { pending: 5 }, by_handler: {}, active_workers: [] };
+      globalThis.fetch = mockFetchJson(200, stats);
       const result = await client.getWorkerTaskStats();
-      expect(result).toEqual({ pending: 5 });
+      expect(result).toEqual(stats);
     });
   });
 

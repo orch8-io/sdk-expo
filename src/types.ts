@@ -36,6 +36,7 @@ export interface ResponseEvent extends RequestEvent {
 export interface Page<T> {
   items: T[];
   next_cursor: string | null;
+  has_more?: boolean;
   total?: number;
 }
 
@@ -159,6 +160,13 @@ export type ClusterNodeState = "active" | "draining" | "inactive";
 
 export type PoolResourceState = "available" | "locked" | "disabled";
 
+export type Priority = "Low" | "Normal" | "High" | "Critical" | (string & {});
+
+export interface CreateInstanceResponse {
+  id: string;
+  deduplicated?: boolean;
+}
+
 export interface TaskInstance {
   id: string;
   sequence_id: string;
@@ -166,7 +174,7 @@ export interface TaskInstance {
   namespace: string;
   state: TaskInstanceState;
   next_fire_at: string | null;
-  priority: number;
+  priority: Priority;
   timezone: string;
   metadata: Record<string, unknown>;
   context: ExecutionContext;
@@ -275,6 +283,9 @@ export interface Session {
 }
 
 export interface WorkerTask {
+  claim_epoch: number;
+  queue_name?: string | null;
+  lease_secs?: number;
   id: string;
   instance_id: string;
   block_id: string;
@@ -312,10 +323,9 @@ export interface ClusterNode {
 }
 
 export interface WorkerTaskStats {
-  pending: number;
-  claimed: number;
-  completed: number;
-  failed: number;
+  by_state: Record<string, number>;
+  by_handler: Record<string, Record<string, number>>;
+  active_workers: string[];
 }
 
 export interface CircuitBreaker {
@@ -329,6 +339,24 @@ export interface FireTriggerResponse {
   instance_id: string;
   trigger: string;
   sequence_name: string;
+}
+
+export interface BulkFilter {
+  tenant_id?: string;
+  namespace?: string;
+  sequence_id?: string;
+  states?: string[];
+  metadata?: Record<string, string>;
+}
+
+export interface BulkUpdateStateBody {
+  filter: BulkFilter;
+  state: string;
+}
+
+export interface BulkRescheduleBody {
+  filter: BulkFilter & { states?: ("scheduled" | "running" | "paused" | "waiting")[] };
+  offset_secs: number;
 }
 
 export interface BulkResponse {
@@ -386,7 +414,7 @@ export type CreateInstanceBody = {
   tenant_id?: string;
   context?: Record<string, unknown>;
   metadata?: Record<string, unknown>;
-  priority?: number;
+  priority?: Priority | number;
   timezone?: string;
   concurrency_key?: string;
   max_concurrency?: number;
@@ -445,17 +473,6 @@ export type SaveCheckpointBody = {
 
 export type PruneCheckpointsBody = {
   keep_count?: number;
-};
-
-export type BulkUpdateStateBody = {
-  filter: Record<string, string>;
-  state: string;
-  reason?: string;
-};
-
-export type BulkRescheduleBody = {
-  filter: Record<string, string>;
-  scheduled_at: string;
 };
 
 export type CreateCronBody = {
@@ -524,21 +541,27 @@ export type UpdateSessionStateBody = {
 
 export type PollTasksBody = {
   worker_id: string;
-  handler_names?: string[];
-  max_tasks?: number;
+  handler_name: string;
+  limit?: number;
+  version?: string;
 };
 
-export type CompleteTaskBody = {
-  output?: unknown;
+type WorkerClaim = {
+  worker_id: string;
+  claim_epoch: number;
 };
 
-export type FailTaskBody = {
-  error_message: string;
+export type CompleteTaskBody = WorkerClaim & {
+  output: unknown;
+};
+
+export type FailTaskBody = WorkerClaim & {
+  message: string;
+  error_code?: string;
   retryable?: boolean;
 };
 
-export type HeartbeatTaskBody = {
-  progress?: Record<string, unknown>;
+export type HeartbeatTaskBody = WorkerClaim & {
   checkpoint?: unknown;
   checkpoint_seq?: number;
 };

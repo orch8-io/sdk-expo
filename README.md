@@ -236,3 +236,16 @@ npm test
 
 `example/` is a minimal Expo app used by the `native-build` workflow to prove
 the packed tarball builds on iOS and Android. See `example/README.md`.
+
+## Worker task listings
+
+Use `await client.requestPage<WorkerTask>("/workers/tasks", { limit: "50" })` to inspect tasks without claiming them.
+On engine 0.8.1, advance `offset` by the number of returned tasks while
+`has_more` is true. Older engines return arrays without a continuation flag.
+
+Worker polling uses `handler_name` and an optional `limit`. Pass the worker ID
+and the task's `claim_epoch` on completion, failure and heartbeat. Failures use
+`message`. Task statistics expose `by_state`, `by_handler` and `active_workers`.
+
+`createInstance` and `useWorkflow().start` return an ID and an optional
+`deduplicated` flag. Call `getInstance(id)` to fetch the full instance.

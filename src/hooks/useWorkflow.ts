@@ -1,9 +1,9 @@
 import { useState, useCallback, useRef, useEffect } from "react";
-import type { TaskInstance, SequenceDefinition, CreateInstanceBody } from "../types.js";
+import type { CreateInstanceResponse, TaskInstance, SequenceDefinition, CreateInstanceBody } from "../types.js";
 import { useOrch8Client } from "../provider.js";
 
 export interface UseWorkflowReturn {
-  start: (body: CreateInstanceBody) => Promise<TaskInstance>;
+  start: (body: CreateInstanceBody) => Promise<CreateInstanceResponse>;
   instances: TaskInstance[];
   sequences: SequenceDefinition[];
   loading: boolean;
